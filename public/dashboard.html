@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1.0"/>
+<title>SGT – Dashboard</title>
+<link href="https://fonts.googleapis.com/css2?family=Rajdhani:wght@400;500;600;700&family=Share+Tech+Mono&family=Exo+2:wght@300;400;500;600;700&display=swap" rel="stylesheet"/>
+<link rel="stylesheet" href="css/style.css"/>
+</head>
+<body>
+<script src="js/app.js"></script>
+<div id="toast"></div>
+<div id="modals"></div>
+<script>
+document.body.insertAdjacentHTML("afterbegin", buildShell("dashboard") + `
+  <div class="page-header">
+    <div>
+      <div class="page-title">Dashboard</div>
+      <div class="page-subtitle">Real-time stock overview — boxes, liters, all varieties</div>
+    </div>
+    <div class="page-actions">
+      <a class="btn btn-success" href="stockentry.html">+ New Entry</a>
+    </div>
+  </div>
+  <div class="stats-grid" id="dashStats">
+    <div class="loading-wrap" style="grid-column:1/-1"><div class="spinner"></div>&nbsp;Connecting to database…</div>
+  </div>
+  <div class="liter-grid" id="dashLiters"></div>
+  <div id="dashWidgets" style="display:grid;grid-template-columns:1fr 1fr;gap:14px">
+    <div class="widget">
+      <div class="widget-title">Variety-wise Stock</div>
+      <div id="dashVariety"><div class="loading-wrap"><div class="spinner"></div></div></div>
+    </div>
+    <div class="widget">
+      <div class="widget-title">Recent Transactions</div>
+      <div id="dashRecent"><div class="loading-wrap"><div class="spinner"></div></div></div>
+    </div>
+  </div>
+</div></div>`);
+
+document.getElementById("modals").innerHTML = CONFIRM_MODAL_HTML;
+if (window.innerWidth < 640) document.getElementById("dashWidgets").style.gridTemplateColumns = "1fr";
+
+(async () => {
+  const ok = await loadAllData();
+  document.getElementById("syncDot").className = "sync-dot" + (ok ? "" : " offline");
+  if (!ok) toast("Connection Error", "Cannot reach the database. Check your Vercel deployment.", "error");
+  renderDashboard();
+  updateTicker();
+})();
+
+function renderDashboard() {
+  const today = new Date().toISOString().split("T")[0];
+  let totalBoxes = 0, totalIn = 0, totalOut = 0, todayIn = 0, todayOut = 0;
+  data.sizes.forEach(s => totalBoxes += Math.max(0, getStock(s.varietyId, s.id)));
+  data.transactions.forEach(t => {
+    const b = Number(t.boxes) || 0;
+    if (t.type === "in")  { totalIn  += b; if (t.date === today) todayIn  += b; }
+    else                  { totalOut += b; if (t.date === today) todayOut += b; }
+  });
+  const totalLit = getTotalLiters();
+
+  document.getElementById("dashStats").innerHTML = `
+    <div class="stat-card">
+      <div class="stat-label">TOTAL STOCK (BOXES)</div>
+      <div class="stat-value">${totalBoxes}</div>
+      <div class="stat-sub">All varieties combined</div>
+    </div>
+    <div class="stat-card purple">
+      <div class="stat-label">TOTAL STOCK (LITERS)</div>
+      <div class="stat-value" style="color:var(--purple);font-size:22px">${totalLit.toFixed(1)} L</div>
+      <div class="stat-sub">All varieties combined</div>
+    </div>
+    <div class="stat-card green">
+      <div class="stat-label">ALL TIME IN</div>
+      <div class="stat-value" style="color:var(--green)">${totalIn}</div>
+      <div class="stat-sub">Total boxes received</div>
+    </div>
+    <div class="stat-card red">
+      <div class="stat-label">ALL TIME OUT</div>
+      <div class="stat-value" style="color:var(--red)">${totalOut}</div>
+      <div class="stat-sub">Total boxes dispatched</div>
+    </div>
+    <div class="stat-card teal">
+      <div class="stat-label">TODAY IN / OUT</div>
+      <div class="stat-value" style="color:var(--teal);font-size:20px">${todayIn} / ${todayOut}</div>
+      <div class="stat-sub">${new Date().toLocaleDateString("en-IN")}</div>
+    </div>`;
+
+  let litHtml = `<div class="liter-card"><div class="liter-card-title">GRAND TOTAL LITERS</div><div class="liter-val">${totalLit.toFixed(2)} L</div><div class="liter-sub">All varieties combined</div></div>`;
+  data.varieties.forEach(v => {
+    litHtml += `<div class="liter-card"><div class="liter-card-title">${v.name.toUpperCase()}</div><div class="liter-val">${getVarietyLiters(v.id).toFixed(2)} L</div><div class="liter-sub">Variety total</div></div>`;
+  });
+  document.getElementById("dashLiters").innerHTML = litHtml;
+
+  let vHtml = "";
+  data.varieties.forEach(v => {
+    const vBoxes = data.sizes.filter(s => s.varietyId === v.id).reduce((sum, s) => sum + Math.max(0, getStock(v.id, s.id)), 0);
+    const vLit   = getVarietyLiters(v.id);
+    vHtml += `<div class="mini-row">
+      <span class="mini-label">${v.name}</span>
+      <span style="display:flex;gap:10px">
+        <span class="mini-val amber">${vBoxes} boxes</span>
+        <span class="mini-val purple">${vLit.toFixed(1)}L</span>
+      </span>
+    </div>
+    <div class="prog-bar-wrap"><div class="prog-bar" style="width:${Math.min(100, vBoxes)}%"></div></div>`;
+  });
+  document.getElementById("dashVariety").innerHTML = vHtml || `<div class="no-data">No varieties yet</div>`;
+
+  const recent = [...data.transactions].sort((a, b) => b.ts - a.ts).slice(0, 7);
+  let rHtml = "";
+  recent.forEach(t => {
+    const v = getVariety(t.varietyId); const s = getSize(t.sizeId);
+    rHtml += `<div class="mini-row">
+      <span class="mini-label">${fmtDate(t.date)} · ${v.name} ${s.name}</span>
+      <span class="mini-val ${t.type === "in" ? "green" : "red"}">${t.type === "in" ? "+" : "−"}${t.boxes}</span>
+    </div>`;
+  });
+  document.getElementById("dashRecent").innerHTML = rHtml || `<div class="no-data" style="font-size:11px">No transactions yet</div>`;
+}
+</script>
+</body>
+</html>

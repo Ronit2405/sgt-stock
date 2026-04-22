@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1.0"/>
+<title>SGT – Liter Report</title>
+<link href="https://fonts.googleapis.com/css2?family=Rajdhani:wght@400;500;600;700&family=Share+Tech+Mono&family=Exo+2:wght@300;400;500;600;700&display=swap" rel="stylesheet"/>
+<link rel="stylesheet" href="css/style.css"/>
+</head>
+<body>
+<script src="js/app.js"></script>
+<div id="toast"></div>
+<script>
+document.body.insertAdjacentHTML("afterbegin", buildShell("liters") + `
+  <div class="page-header">
+    <div>
+      <div class="page-title">Liter Report</div>
+      <div class="page-subtitle">How many liters you hold in storage — 3 views: total, variety-wise, size-wise</div>
+    </div>
+  </div>
+  <div style="margin-bottom:6px;font-family:var(--mono);font-size:10px;color:var(--text2);letter-spacing:.15em">VIEW 1 — GRAND TOTAL</div>
+  <div id="totalView" style="margin-bottom:20px"></div>
+  <div style="margin-bottom:6px;font-family:var(--mono);font-size:10px;color:var(--text2);letter-spacing:.15em">VIEW 2 — VARIETY-WISE LITERS</div>
+  <div class="table-wrap" style="margin-bottom:20px">
+    <div class="table-header"><span class="table-title">VARIETY-WISE LITERS</span></div>
+    <div style="overflow-x:auto"><table>
+      <thead><tr><th>#</th><th>VARIETY</th><th>TOTAL BOXES</th><th>TOTAL LITERS</th><th>SHARE %</th></tr></thead>
+      <tbody id="varietyLiterBody"></tbody>
+    </table></div>
+  </div>
+  <div style="margin-bottom:6px;font-family:var(--mono);font-size:10px;color:var(--text2);letter-spacing:.15em">VIEW 3 — SIZE-WISE LITERS</div>
+  <div class="table-wrap">
+    <div class="table-header"><span class="table-title">SIZE-WISE LITERS</span></div>
+    <div style="overflow-x:auto"><table>
+      <thead><tr><th>#</th><th>VARIETY</th><th>SIZE</th><th>BOXES NOW</th><th>PCS/BOX</th><th>L/PIECE</th><th>LITERS IN STOCK</th></tr></thead>
+      <tbody id="sizeLiterBody"></tbody>
+    </table></div>
+  </div>
+</div></div>`);
+
+(async () => {
+  const ok = await loadAllData();
+  document.getElementById("syncDot").className = "sync-dot" + (ok ? "" : " offline");
+  if (!ok) toast("Connection Error", "Cannot reach database.", "error");
+  renderLiterReport(); updateTicker();
+})();
+
+function renderLiterReport() {
+  const grandLit = getTotalLiters();
+  let tv = `<div class="liter-grid">
+    <div class="liter-card" style="border-top-color:var(--accent)">
+      <div class="liter-card-title" style="color:var(--accent)">TOTAL ALL VARIETIES</div>
+      <div class="liter-val" style="font-size:32px">${grandLit.toFixed(2)} L</div>
+      <div class="liter-sub">Combined liters in storage right now</div>
+    </div>`;
+  data.varieties.forEach(v => {
+    tv += `<div class="liter-card"><div class="liter-card-title">${v.name.toUpperCase()}</div><div class="liter-val">${getVarietyLiters(v.id).toFixed(2)} L</div><div class="liter-sub">Variety total</div></div>`;
+  });
+  document.getElementById("totalView").innerHTML = tv + "</div>";
+
+  const vRows = data.varieties.map((v, i) => {
+    const vLit   = getVarietyLiters(v.id);
+    const vBoxes = data.sizes.filter(s=>s.varietyId===v.id).reduce((sum,s)=>sum+Math.max(0,getStock(v.id,s.id)),0);
+    const pct    = grandLit > 0 ? ((vLit/grandLit)*100).toFixed(1) : "0.0";
+    return `<tr>
+      <td style="font-family:var(--mono);color:var(--text2)">${i+1}</td>
+      <td><span class="badge badge-variety">${v.name}</span></td>
+      <td style="font-family:var(--mono)">${vBoxes}</td>
+      <td style="font-family:var(--mono);color:var(--purple);font-weight:700;font-size:14px">${vLit.toFixed(2)} L</td>
+      <td><div style="display:flex;align-items:center;gap:8px">
+        <div class="prog-bar-wrap" style="flex:1;min-width:60px"><div class="prog-bar" style="width:${pct}%;background:linear-gradient(90deg,var(--purple),#8e44ad)"></div></div>
+        <span style="font-family:var(--mono);font-size:11px;color:var(--text2);white-space:nowrap">${pct}%</span>
+      </div></td>
+    </tr>`;
+  }).join("");
+  document.getElementById("varietyLiterBody").innerHTML = vRows || `<tr><td colspan="5" class="no-data">No varieties added yet</td></tr>`;
+
+  let row = 0;
+  const sRows = data.varieties.flatMap(v =>
+    data.sizes.filter(s=>s.varietyId===v.id).map(s => {
+      const boxes = Math.max(0, getStock(v.id, s.id)); const lit = getLiters(v.id, s.id); row++;
+      return `<tr>
+        <td style="font-family:var(--mono);color:var(--text2)">${row}</td>
+        <td><span class="badge badge-variety">${v.name}</span></td>
+        <td><span class="badge badge-size">${s.name}</span></td>
+        <td style="font-family:var(--mono);font-weight:700;color:var(--white)">${boxes}</td>
+        <td style="font-family:var(--mono);color:var(--accent2)">${s.piecesPerBox}</td>
+        <td style="font-family:var(--mono);color:var(--teal)">${parseFloat(s.litersPerPiece)||0}</td>
+        <td style="font-family:var(--mono);color:var(--purple);font-weight:700;font-size:14px">${lit.toFixed(2)} L</td>
+      </tr>`;
+    })
+  ).join("");
+  document.getElementById("sizeLiterBody").innerHTML = sRows || `<tr><td colspan="7" class="no-data">No sizes configured yet</td></tr>`;
+}
+</script>
+</body>
+</html>

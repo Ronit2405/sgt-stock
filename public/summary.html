@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1.0"/>
+<title>SGT – Stock Summary</title>
+<link href="https://fonts.googleapis.com/css2?family=Rajdhani:wght@400;500;600;700&family=Share+Tech+Mono&family=Exo+2:wght@300;400;500;600;700&display=swap" rel="stylesheet"/>
+<link rel="stylesheet" href="css/style.css"/>
+</head>
+<body>
+<script src="js/app.js"></script>
+<div id="toast"></div>
+<script>
+document.body.insertAdjacentHTML("afterbegin", buildShell("summary") + `
+  <div class="page-header">
+    <div>
+      <div class="page-title">Stock Summary</div>
+      <div class="page-subtitle">Full stock position — variety-wise, size-wise, boxes, pieces and liters</div>
+    </div>
+    <div class="page-actions"><button class="btn btn-primary btn-sm" onclick="exportCSV()">Export CSV</button></div>
+  </div>
+  <div id="summaryContent"><div class="loading-wrap"><div class="spinner"></div>&nbsp;Loading…</div></div>
+</div></div>`);
+
+(async () => {
+  const ok = await loadAllData();
+  document.getElementById("syncDot").className = "sync-dot" + (ok ? "" : " offline");
+  if (!ok) toast("Connection Error", "Cannot reach database.", "error");
+  renderSummary(); updateTicker();
+})();
+
+function renderSummary() {
+  const grandLit = getTotalLiters();
+  let grandBoxes = 0;
+  data.sizes.forEach(s => grandBoxes += Math.max(0, getStock(s.varietyId, s.id)));
+
+  let html = `<div class="stats-grid" style="margin-bottom:18px">
+    <div class="stat-card"><div class="stat-label">GRAND TOTAL BOXES</div><div class="stat-value">${grandBoxes}</div><div class="stat-sub">All varieties & sizes</div></div>
+    <div class="stat-card purple"><div class="stat-label">GRAND TOTAL LITERS</div><div class="stat-value" style="color:var(--purple)">${grandLit.toFixed(2)} L</div><div class="stat-sub">All varieties & sizes</div></div>
+  </div>`;
+
+  data.varieties.forEach(v => {
+    const vSizes = data.sizes.filter(s => s.varietyId === v.id);
+    if (!vSizes.length) return;
+    let totalBoxes=0, totalIn=0, totalOut=0, totalLit=0;
+    const rows = vSizes.map(s => {
+      const st   = Math.max(0, getStock(v.id, s.id));
+      const tIn  = data.transactions.filter(t=>t.varietyId===v.id&&t.sizeId===s.id&&t.type==="in").reduce((a,t)=>a+(Number(t.boxes)||0),0);
+      const tOut = data.transactions.filter(t=>t.varietyId===v.id&&t.sizeId===s.id&&t.type==="out").reduce((a,t)=>a+(Number(t.boxes)||0),0);
+      const os   = data.openingStock.find(o=>o.varietyId===v.id&&o.sizeId===s.id);
+      const lit  = getLiters(v.id, s.id);
+      totalBoxes+=st; totalIn+=tIn; totalOut+=tOut; totalLit+=lit;
+      const cls = st>10?"green":st>0?"amber":"red";
+      return `<tr>
+        <td><span class="badge badge-size">${s.name}</span></td>
+        <td style="font-family:var(--mono)">${s.piecesPerBox}</td>
+        <td style="font-family:var(--mono);color:var(--teal)">${parseFloat(s.litersPerPiece)||0}</td>
+        <td style="font-family:var(--mono);color:var(--text2)">${os?os.boxes:0}</td>
+        <td style="font-family:var(--mono);color:var(--green)">${tIn}</td>
+        <td style="font-family:var(--mono);color:var(--red)">${tOut}</td>
+        <td class="mini-val ${cls}" style="font-family:var(--mono);font-weight:700">${st}</td>
+        <td style="font-family:var(--mono);color:var(--accent2)">${st*(Number(s.piecesPerBox)||0)}</td>
+        <td style="font-family:var(--mono);color:var(--purple);font-weight:700">${lit.toFixed(2)} L</td>
+      </tr>`;
+    }).join("");
+    html += `<div class="table-wrap" style="margin-bottom:16px">
+      <div class="table-header">
+        <span class="table-title">${v.name.toUpperCase()}</span>
+        <div style="display:flex;gap:18px;font-family:var(--mono);font-size:11px">
+          <span style="color:var(--text2)">Boxes: <strong style="color:var(--white)">${totalBoxes}</strong></span>
+          <span style="color:var(--text2)">Liters: <strong style="color:var(--purple)">${totalLit.toFixed(2)} L</strong></span>
+        </div>
+      </div>
+      <div style="overflow-x:auto"><table>
+        <thead><tr><th>SIZE</th><th>PCS/BOX</th><th>L/PIECE</th><th>OPENING</th><th>TOTAL IN</th><th>TOTAL OUT</th><th>NOW (BOXES)</th><th>NOW (PCS)</th><th>NOW (LITERS)</th></tr></thead>
+        <tbody>${rows}</tbody>
+      </table></div>
+    </div>`;
+  });
+
+  document.getElementById("summaryContent").innerHTML = html ||
+    `<div class="empty-state"><div class="empty-icon" style="font-size:52px;opacity:.3">📊</div><div class="empty-msg">No Data Yet</div><div class="empty-sub">Add varieties and sizes first</div></div>`;
+}
+
+function exportCSV() {
+  const lines = ["Variety,Size,PCS/Box,L/Piece,Opening Boxes,Total IN,Total OUT,Current Boxes,Current PCS,Current Liters"];
+  data.varieties.forEach(v => {
+    data.sizes.filter(s=>s.varietyId===v.id).forEach(s => {
+      const st   = Math.max(0,getStock(v.id,s.id));
+      const tIn  = data.transactions.filter(t=>t.varietyId===v.id&&t.sizeId===s.id&&t.type==="in").reduce((a,t)=>a+(Number(t.boxes)||0),0);
+      const tOut = data.transactions.filter(t=>t.varietyId===v.id&&t.sizeId===s.id&&t.type==="out").reduce((a,t)=>a+(Number(t.boxes)||0),0);
+      const os   = data.openingStock.find(o=>o.varietyId===v.id&&o.sizeId===s.id);
+      lines.push(`${v.name},${s.name},${s.piecesPerBox},${parseFloat(s.litersPerPiece)||0},${os?os.boxes:0},${tIn},${tOut},${st},${st*(Number(s.piecesPerBox)||0)},${getLiters(v.id,s.id).toFixed(2)}`);
+    });
+  });
+  const blob = new Blob([lines.join("\n")],{type:"text/csv"});
+  const a = document.createElement("a"); a.href=URL.createObjectURL(blob); a.download="SGT_Summary.csv"; a.click();
+}
+</script>
+</body>
+</html>

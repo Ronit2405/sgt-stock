@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1.0"/>
+<title>SGT – Clean Old Data</title>
+<link href="https://fonts.googleapis.com/css2?family=Rajdhani:wght@400;500;600;700&family=Share+Tech+Mono&family=Exo+2:wght@300;400;500;600;700&display=swap" rel="stylesheet"/>
+<link rel="stylesheet" href="css/style.css"/>
+</head>
+<body>
+<script src="js/app.js"></script>
+<div id="toast"></div>
+<div id="modals"></div>
+<script>
+document.body.insertAdjacentHTML("afterbegin", buildShell("cleanup") + `
+  <div class="page-header">
+    <div>
+      <div class="page-title">Clean Old Data</div>
+      <div class="page-subtitle">Delete transaction records from any date range to free up database space</div>
+    </div>
+  </div>
+  <div style="background:rgba(231,76,60,.08);border:1px solid rgba(231,76,60,.3);border-radius:6px;padding:14px 18px;margin-bottom:18px;display:flex;gap:12px;align-items:flex-start">
+    <div style="font-size:22px;flex-shrink:0">⚠️</div>
+    <div>
+      <div style="font-family:var(--head);font-size:14px;color:var(--red);font-weight:600;margin-bottom:4px">This action is permanent and cannot be undone</div>
+      <div style="font-size:12px;color:var(--text2);line-height:1.6;font-family:var(--mono)">
+        Deleting transactions changes your calculated stock balance. Before deleting old data, go to the Varieties page and set correct Opening Stock so your current balance stays accurate.<br>
+        <strong style="color:var(--accent2)">Recommended:</strong> Set Opening Stock → then delete old transactions.
+      </div>
+    </div>
+  </div>
+  <div class="cleanup-card">
+    <div class="cleanup-title">Delete Transactions by Date Range</div>
+    <div id="cleanupGrid" style="display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:14px">
+      <div class="form-group" style="margin:0"><label class="form-label">From Date</label><input type="date" class="form-control" id="cleanFrom"/></div>
+      <div class="form-group" style="margin:0"><label class="form-label">To Date (inclusive)</label><input type="date" class="form-control" id="cleanTo"/></div>
+    </div>
+    <div class="form-group"><label class="form-label">Filter by Variety (optional)</label><select class="form-control" id="cleanVariety"><option value="">All Varieties</option></select></div>
+    <div class="form-group"><label class="form-label">Filter by Type (optional)</label>
+      <select class="form-control" id="cleanType"><option value="">All Types (IN and OUT)</option><option value="in">Stock IN only</option><option value="out">Stock OUT only</option></select>
+    </div>
+    <div style="display:flex;gap:10px;flex-wrap:wrap">
+      <button class="btn btn-primary" onclick="previewCleanup()">Preview Records to Delete</button>
+      <button class="btn btn-danger" id="deleteBtn" onclick="doCleanup()" style="display:none">Confirm Delete All Shown Records</button>
+    </div>
+    <div id="cleanupResult" style="margin-top:14px"></div>
+  </div>
+  <div class="cleanup-card">
+    <div class="cleanup-title">Quick Date Shortcuts</div>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px">
+      <button class="btn" style="background:var(--input);border-color:var(--border2);color:var(--text2);justify-content:center;padding:10px" onclick="setQuick(6)">Older than 6 months</button>
+      <button class="btn" style="background:var(--input);border-color:var(--border2);color:var(--text2);justify-content:center;padding:10px" onclick="setQuick(12)">Older than 1 year</button>
+      <button class="btn" style="background:var(--input);border-color:var(--border2);color:var(--text2);justify-content:center;padding:10px" onclick="setQuick(24)">Older than 2 years</button>
+    </div>
+    <div style="font-size:11px;color:var(--text2);margin-top:10px;font-family:var(--mono)">Buttons fill the date range. You still need to Preview then Confirm Delete.</div>
+  </div>
+</div></div>`);
+
+document.getElementById("modals").innerHTML = CONFIRM_MODAL_HTML;
+if (window.innerWidth < 600) document.getElementById("cleanupGrid").style.gridTemplateColumns = "1fr";
+
+let toDeleteIds = [], toDeleteCount = 0;
+
+(async () => {
+  const ok = await loadAllData();
+  document.getElementById("syncDot").className = "sync-dot" + (ok ? "" : " offline");
+  if (!ok) toast("Connection Error", "Cannot reach database.", "error");
+  const sel = document.getElementById("cleanVariety");
+  sel.innerHTML = '<option value="">All Varieties</option>' +
+    data.varieties.map(v => `<option value="${v.id}">${v.name}</option>`).join("");
+  updateTicker();
+})();
+
+function setQuick(months) {
+  const to = new Date(); to.setDate(to.getDate() - 1);
+  const from = new Date(); from.setMonth(from.getMonth() - months);
+  const fmt = d => d.toISOString().split("T")[0];
+  document.getElementById("cleanFrom").value = fmt(from);
+  document.getElementById("cleanTo").value   = fmt(to);
+  document.getElementById("cleanupResult").innerHTML = "";
+  document.getElementById("deleteBtn").style.display = "none";
+  toDeleteIds = []; toDeleteCount = 0;
+}
+
+function previewCleanup() {
+  const from    = document.getElementById("cleanFrom").value;
+  const to      = document.getElementById("cleanTo").value;
+  const variety = document.getElementById("cleanVariety").value;
+  const type    = document.getElementById("cleanType").value;
+  const result  = document.getElementById("cleanupResult");
+  const btn     = document.getElementById("deleteBtn");
+
+  if (!from || !to) { result.innerHTML = `<div class="cleanup-result found">Please select both From and To dates.</div>`; btn.style.display="none"; return; }
+  if (from > to)    { result.innerHTML = `<div class="cleanup-result found">From date must be before To date.</div>`;     btn.style.display="none"; return; }
+
+  const matches = previewDeleteRange(from, to, variety, type);
+  toDeleteIds   = matches.map(t => t.id);
+  toDeleteCount = matches.length;
+
+  if (!matches.length) {
+    result.innerHTML = `<div class="cleanup-result none">No transactions found in this date range. Nothing to delete.</div>`;
+    btn.style.display = "none"; return;
+  }
+
+  let totalBoxes = 0, totalLit = 0;
+  const summary = {};
+  matches.forEach(t => {
+    totalBoxes += Number(t.boxes) || 0;
+    const s = getSize(t.sizeId);
+    totalLit += (Number(t.boxes)||0)*(Number(s.piecesPerBox)||0)*(parseFloat(s.litersPerPiece)||0);
+    const key = getVariety(t.varietyId).name + " — " + (t.type==="in"?"IN":"OUT");
+    summary[key] = (summary[key] || 0) + (Number(t.boxes) || 0);
+  });
+
+  let previewHtml = `<div class="cleanup-result found">
+    <div style="font-size:13px;color:var(--accent);font-weight:700;margin-bottom:8px">Found <strong>${matches.length}</strong> records to delete (${totalBoxes} boxes, ${totalLit.toFixed(1)} L)</div>
+    <div style="font-size:11px;color:var(--text2);margin-bottom:10px">Date range: ${fmtDate(from)} to ${fmtDate(to)}</div>
+    <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:6px;margin-bottom:10px">`;
+  Object.entries(summary).forEach(([key, boxes]) => {
+    previewHtml += `<div style="background:rgba(0,0,0,.2);border-radius:4px;padding:6px 10px;font-size:11px"><div style="color:var(--text2)">${key}</div><div style="color:var(--white);font-weight:700">${boxes} boxes</div></div>`;
+  });
+  previewHtml += `</div><div style="font-size:11px;color:var(--red);font-family:var(--mono)">Click "Confirm Delete" below to permanently remove these records.</div></div>`;
+  result.innerHTML = previewHtml;
+  btn.style.display = "inline-flex";
+}
+
+function doCleanup() {
+  if (!toDeleteCount) { toast("Nothing to delete", "Run Preview first", "error"); return; }
+  showConfirm(`Delete ${toDeleteCount} transactions?`,
+    `These ${toDeleteCount} records will be permanently deleted from PostgreSQL. This cannot be undone.`,
+    async () => {
+      const btn = document.getElementById("deleteBtn");
+      btn.disabled = true; btn.textContent = `Deleting ${toDeleteCount} records…`;
+      try {
+        const from    = document.getElementById("cleanFrom").value;
+        const to      = document.getElementById("cleanTo").value;
+        const variety = document.getElementById("cleanVariety").value;
+        const type    = document.getElementById("cleanType").value;
+        const result  = await apiDeleteRange(from, to, variety, type);
+        const deleted = new Set(toDeleteIds);
+        data.transactions = data.transactions.filter(t => !deleted.has(t.id));
+        toDeleteIds = []; toDeleteCount = 0;
+        document.getElementById("cleanupResult").innerHTML = `<div class="cleanup-result none">Successfully deleted ${result.deleted} transaction records from database.</div>`;
+        btn.style.display = "none"; updateTicker();
+        toast("Cleanup Done", `${result.deleted} records deleted from PostgreSQL`);
+      } catch (e) {
+        console.error(e); toast("Error", "Could not delete. Check your connection.", "error");
+      }
+      btn.disabled = false; btn.textContent = "Confirm Delete All Shown Records";
+    }
+  );
+}
+</script>
+</body>
+</html>

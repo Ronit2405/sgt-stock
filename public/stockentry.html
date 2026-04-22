@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1.0"/>
+<title>SGT – Stock Entry</title>
+<link href="https://fonts.googleapis.com/css2?family=Rajdhani:wght@400;500;600;700&family=Share+Tech+Mono&family=Exo+2:wght@300;400;500;600;700&display=swap" rel="stylesheet"/>
+<link rel="stylesheet" href="css/style.css"/>
+</head>
+<body>
+<script src="js/app.js"></script>
+<div id="toast"></div>
+<div id="modals"></div>
+<script>
+document.body.insertAdjacentHTML("afterbegin", buildShell("stockentry") + `
+  <div class="page-header">
+    <div>
+      <div class="page-title">Stock Entry</div>
+      <div class="page-subtitle">Record stock IN (received) or OUT (dispatched)</div>
+    </div>
+  </div>
+  <div id="entryGrid" style="display:grid;grid-template-columns:1fr 1fr;gap:14px">
+    <div class="widget" style="border-color:rgba(39,174,96,.4)">
+      <div class="widget-title" style="color:var(--green)">STOCK IN — Items Received</div>
+      <div class="form-group"><label class="form-label">Date</label><input type="date" class="form-control" id="inDate"/></div>
+      <div class="form-group"><label class="form-label">Variety</label><select class="form-control" id="inVariety" onchange="onVarietyChange('in')"></select></div>
+      <div class="form-group"><label class="form-label">Size</label><select class="form-control" id="inSize" onchange="onSizeChange('in')"></select></div>
+      <div class="form-group">
+        <label class="form-label">Number of Boxes</label>
+        <input type="number" class="form-control" id="inBoxes" min="1" placeholder="How many boxes?"/>
+        <div class="form-hint" id="inHint">Select variety and size first</div>
+      </div>
+      <div class="form-group"><label class="form-label">Remarks (optional)</label><input type="text" class="form-control" id="inRemarks" placeholder="e.g. Supplier name, invoice no."/></div>
+      <button class="btn btn-success" style="width:100%;justify-content:center;padding:10px;font-size:13px" id="inBtn" onclick="submitEntry('in')">Add Stock IN</button>
+    </div>
+    <div class="widget" style="border-color:rgba(231,76,60,.4)">
+      <div class="widget-title" style="color:var(--red)">STOCK OUT — Items Dispatched</div>
+      <div class="form-group"><label class="form-label">Date</label><input type="date" class="form-control" id="outDate"/></div>
+      <div class="form-group"><label class="form-label">Variety</label><select class="form-control" id="outVariety" onchange="onVarietyChange('out')"></select></div>
+      <div class="form-group"><label class="form-label">Size</label><select class="form-control" id="outSize" onchange="onSizeChange('out')"></select></div>
+      <div class="form-group">
+        <label class="form-label">Number of Boxes</label>
+        <input type="number" class="form-control" id="outBoxes" min="1" placeholder="How many boxes?"/>
+        <div class="form-hint" id="outHint">Select variety and size first</div>
+      </div>
+      <div class="form-group"><label class="form-label">Remarks (optional)</label><input type="text" class="form-control" id="outRemarks" placeholder="e.g. Customer name, order no."/></div>
+      <button class="btn btn-danger" style="width:100%;justify-content:center;padding:10px;font-size:13px" id="outBtn" onclick="submitEntry('out')">Add Stock OUT</button>
+    </div>
+  </div>
+</div></div>`);
+
+document.getElementById("modals").innerHTML = CONFIRM_MODAL_HTML;
+if (window.innerWidth < 640) document.getElementById("entryGrid").style.gridTemplateColumns = "1fr";
+
+(async () => {
+  const ok = await loadAllData();
+  document.getElementById("syncDot").className = "sync-dot" + (ok ? "" : " offline");
+  if (!ok) toast("Connection Error", "Cannot reach database.", "error");
+  const today = new Date().toISOString().split("T")[0];
+  document.getElementById("inDate").value  = today;
+  document.getElementById("outDate").value = today;
+  populateVarietySelects();
+  onVarietyChange("in"); onVarietyChange("out");
+  updateTicker();
+})();
+
+function populateVarietySelects() {
+  ["in", "out"].forEach(dir => {
+    const sel = document.getElementById(dir + "Variety");
+    sel.innerHTML = data.varieties.length
+      ? data.varieties.map(v => `<option value="${v.id}">${v.name}</option>`).join("")
+      : `<option value="">— Add varieties first —</option>`;
+  });
+}
+
+function onVarietyChange(dir) {
+  const vId   = document.getElementById(dir + "Variety").value;
+  const sizes = data.sizes.filter(s => s.varietyId === vId);
+  const sel   = document.getElementById(dir + "Size");
+  sel.innerHTML = sizes.length
+    ? sizes.map(s => `<option value="${s.id}">${s.name} (${s.piecesPerBox} pcs/box)</option>`).join("")
+    : `<option value="">— No sizes for this variety —</option>`;
+  onSizeChange(dir);
+}
+
+function onSizeChange(dir) {
+  const sId  = document.getElementById(dir + "Size").value;
+  const hint = document.getElementById(dir + "Hint");
+  if (!sId) { hint.textContent = ""; return; }
+  const s   = getSize(sId);
+  const lpp = parseFloat(s.litersPerPiece) || 0;
+  if (dir === "out") {
+    const cur = Math.max(0, getStock(s.varietyId, sId));
+    hint.textContent = `${s.piecesPerBox} pcs/box · Current stock: ${cur} boxes · ${getLiters(s.varietyId, sId).toFixed(1)} L`;
+  } else {
+    hint.textContent = `${s.piecesPerBox} pcs/box · ${lpp} L per piece`;
+  }
+}
+
+async function submitEntry(type) {
+  const date      = document.getElementById(type + "Date").value;
+  const varietyId = document.getElementById(type + "Variety").value;
+  const sizeId    = document.getElementById(type + "Size").value;
+  const boxes     = parseInt(document.getElementById(type + "Boxes").value) || 0;
+  const remarks   = document.getElementById(type + "Remarks").value.trim();
+
+  if (!date)      { toast("Error", "Please select a date", "error"); return; }
+  if (!varietyId) { toast("Error", "Please select a variety", "error"); return; }
+  if (!sizeId)    { toast("Error", "Please select a size", "error"); return; }
+  if (boxes <= 0) { toast("Error", "Boxes must be greater than 0", "error"); return; }
+
+  if (type === "out") {
+    const cur = getStock(varietyId, sizeId);
+    if (boxes > cur) { toast("Error", `Not enough stock! Available: ${cur} boxes, Requested: ${boxes}`, "error"); return; }
+  }
+
+  const s   = getSize(sizeId);
+  const v   = getVariety(varietyId);
+  const btn = document.getElementById(type + "Btn");
+  btn.disabled = true; btn.textContent = "Saving…";
+
+  try {
+    const pieces = boxes * (Number(s.piecesPerBox) || 0);
+    const liters = pieces * (parseFloat(s.litersPerPiece) || 0);
+    const tx     = { date, type, varietyId, sizeId, boxes, pieces, liters, remarks, ts: Date.now() };
+    const result = await apiAddTransaction(tx);
+    data.transactions.unshift({ ...tx, id: result.id });
+    document.getElementById(type + "Boxes").value   = "";
+    document.getElementById(type + "Remarks").value = "";
+    onSizeChange(type);
+    updateTicker();
+    toast(type === "in" ? "Stock IN Saved" : "Stock OUT Saved",
+      `${v.name} · ${s.name} · ${boxes} boxes · ${pieces} pcs · ${liters.toFixed(1)} L`);
+  } catch (e) {
+    console.error(e);
+    toast("Error", "Could not save. Check your connection.", "error");
+  }
+  btn.disabled = false;
+  btn.textContent = type === "in" ? "Add Stock IN" : "Add Stock OUT";
+}
+</script>
+</body>
+</html>

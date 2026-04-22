@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1.0"/>
+<title>SGT – Transaction Log</title>
+<link href="https://fonts.googleapis.com/css2?family=Rajdhani:wght@400;500;600;700&family=Share+Tech+Mono&family=Exo+2:wght@300;400;500;600;700&display=swap" rel="stylesheet"/>
+<link rel="stylesheet" href="css/style.css"/>
+</head>
+<body>
+<script src="js/app.js"></script>
+<div id="toast"></div>
+<div id="modals"></div>
+<script>
+document.body.insertAdjacentHTML("afterbegin", buildShell("log") + `
+  <div class="page-header">
+    <div>
+      <div class="page-title">Transaction Log</div>
+      <div class="page-subtitle">Every stock IN/OUT record with date, variety, size, and liters</div>
+    </div>
+    <div class="page-actions">
+      <button class="btn btn-primary btn-sm" onclick="exportCSV()">Export CSV</button>
+    </div>
+  </div>
+  <div class="filter-bar">
+    <span class="filter-label">FILTER:</span>
+    <select class="filter-select" id="fType" onchange="applyFilters()">
+      <option value="">All Types</option><option value="in">Stock IN</option><option value="out">Stock OUT</option>
+    </select>
+    <select class="filter-select" id="fVariety" onchange="applyFilters()"><option value="">All Varieties</option></select>
+    <select class="filter-select" id="fSize"    onchange="applyFilters()"><option value="">All Sizes</option></select>
+    <input type="date" class="filter-input" id="fFrom" onchange="applyFilters()" title="From date"/>
+    <input type="date" class="filter-input" id="fTo"   onchange="applyFilters()" title="To date"/>
+    <input type="text" class="filter-input" id="fSearch" placeholder="Search…" oninput="applyFilters()" style="flex:1;min-width:100px"/>
+    <button class="btn btn-sm" style="background:var(--input);border-color:var(--border2);color:var(--text2)" onclick="clearFilters()">Clear</button>
+  </div>
+  <div class="table-wrap">
+    <div class="table-header">
+      <span class="table-title">TRANSACTION RECORDS</span>
+      <span id="rowCount" style="font-family:var(--mono);font-size:11px;color:var(--text2)"></span>
+    </div>
+    <div style="overflow-x:auto">
+      <table>
+        <thead><tr><th>#</th><th>DATE</th><th>TYPE</th><th>VARIETY</th><th>SIZE</th><th>BOXES</th><th>PCS/BOX</th><th>TOTAL PCS</th><th>TOTAL LITERS</th><th>REMARKS</th><th>DEL</th></tr></thead>
+        <tbody id="logBody"><tr><td colspan="11" class="no-data"><div class="spinner" style="margin:0 auto 6px"></div>Loading…</td></tr></tbody>
+      </table>
+    </div>
+    <div class="pagination" id="logPag"></div>
+  </div>
+</div></div>`);
+
+document.getElementById("modals").innerHTML = CONFIRM_MODAL_HTML;
+
+const PER_PAGE = 20;
+let logPage = 1, filtered = [];
+
+(async () => {
+  const ok = await loadAllData();
+  document.getElementById("syncDot").className = "sync-dot" + (ok ? "" : " offline");
+  if (!ok) toast("Connection Error", "Cannot reach database.", "error");
+  populateFilters(); applyFilters(); updateTicker();
+})();
+
+function populateFilters() {
+  document.getElementById("fVariety").innerHTML = '<option value="">All Varieties</option>' +
+    data.varieties.map(v => `<option value="${v.id}">${v.name}</option>`).join("");
+  document.getElementById("fSize").innerHTML = '<option value="">All Sizes</option>' +
+    data.sizes.map(s => `<option value="${s.id}">${getVariety(s.varietyId).name} — ${s.name}</option>`).join("");
+}
+
+function applyFilters() {
+  const type = document.getElementById("fType").value;
+  const variety = document.getElementById("fVariety").value;
+  const size = document.getElementById("fSize").value;
+  const from = document.getElementById("fFrom").value;
+  const to   = document.getElementById("fTo").value;
+  const search = (document.getElementById("fSearch").value || "").toLowerCase();
+  filtered = [...data.transactions].sort((a, b) => b.ts - a.ts).filter(t => {
+    if (type    && t.type      !== type)    return false;
+    if (variety && t.varietyId !== variety) return false;
+    if (size    && t.sizeId    !== size)    return false;
+    if (from    && t.date < from)           return false;
+    if (to      && t.date > to)             return false;
+    if (search) {
+      const v = getVariety(t.varietyId).name.toLowerCase();
+      const s = getSize(t.sizeId).name.toLowerCase();
+      const r = (t.remarks || "").toLowerCase();
+      if (!v.includes(search) && !s.includes(search) && !r.includes(search) && !t.date.includes(search)) return false;
+    }
+    return true;
+  });
+  logPage = 1; renderTable();
+}
+
+function renderTable() {
+  const body  = document.getElementById("logBody");
+  const pages = Math.ceil(filtered.length / PER_PAGE);
+  const slice = filtered.slice((logPage - 1) * PER_PAGE, logPage * PER_PAGE);
+  document.getElementById("rowCount").textContent = `${filtered.length} record${filtered.length !== 1 ? "s" : ""}`;
+  if (!slice.length) {
+    body.innerHTML = `<tr><td colspan="11" class="no-data">No transactions match the current filters</td></tr>`;
+    document.getElementById("logPag").innerHTML = "";
+    return;
+  }
+  body.innerHTML = slice.map((t, i) => {
+    const v   = getVariety(t.varietyId); const s = getSize(t.sizeId);
+    const pcs = (Number(t.boxes) || 0) * (Number(s.piecesPerBox) || 0);
+    const lit = Number(t.liters) || pcs * (parseFloat(s.litersPerPiece) || 0);
+    return `<tr>
+      <td style="color:var(--text2);font-family:var(--mono)">${(logPage - 1) * PER_PAGE + i + 1}</td>
+      <td style="font-family:var(--mono);white-space:nowrap">${fmtDate(t.date)}</td>
+      <td><span class="badge ${t.type === "in" ? "badge-in" : "badge-out"}">${t.type === "in" ? "▲ IN" : "▼ OUT"}</span></td>
+      <td><span class="badge badge-variety">${v.name}</span></td>
+      <td><span class="badge badge-size">${s.name}</span></td>
+      <td style="font-family:var(--mono);font-weight:700;color:var(--white)">${t.boxes}</td>
+      <td style="font-family:var(--mono);color:var(--text2)">${s.piecesPerBox || 0}</td>
+      <td style="font-family:var(--mono);color:var(--accent2)">${pcs}</td>
+      <td style="font-family:var(--mono);color:var(--purple);font-weight:700">${lit.toFixed(2)} L</td>
+      <td style="color:var(--text2);max-width:120px;word-break:break-word">${t.remarks || "—"}</td>
+      <td><button class="btn btn-danger btn-sm" onclick="deleteTx('${t.id}','${v.name}','${s.name}',${t.boxes})">Del</button></td>
+    </tr>`;
+  }).join("");
+  let pHtml = "";
+  for (let i = 1; i <= pages; i++)
+    pHtml += `<button class="page-btn${i === logPage ? " active" : ""}" onclick="logPage=${i};renderTable()">${i}</button>`;
+  document.getElementById("logPag").innerHTML = pHtml;
+}
+
+function clearFilters() {
+  ["fType","fVariety","fSize"].forEach(id => document.getElementById(id).value = "");
+  ["fFrom","fTo","fSearch"].forEach(id => document.getElementById(id).value = "");
+  applyFilters();
+}
+
+function deleteTx(id, vName, sName, boxes) {
+  showConfirm(`Delete this transaction?`, `${vName} · ${sName} · ${boxes} boxes — permanently removed.`, async () => {
+    try {
+      await apiDeleteTransaction(id);
+      data.transactions = data.transactions.filter(t => t.id !== id);
+      applyFilters(); updateTicker();
+      toast("Deleted", "Transaction removed from database");
+    } catch (e) { toast("Error", "Could not delete. Check connection.", "error"); }
+  });
+}
+
+function exportCSV() {
+  const header = "Date,Type,Variety,Size,Boxes,PCS/Box,Total PCS,Total Liters,Remarks";
+  const rows = filtered.map(t => {
+    const v = getVariety(t.varietyId); const s = getSize(t.sizeId);
+    const pcs = (Number(t.boxes) || 0) * (Number(s.piecesPerBox) || 0);
+    const lit = Number(t.liters) || pcs * (parseFloat(s.litersPerPiece) || 0);
+    return `${t.date},${t.type},${v.name},${s.name},${t.boxes},${s.piecesPerBox || 0},${pcs},${lit.toFixed(2)},"${(t.remarks || "").replace(/"/g, "'")}"`;
+  });
+  const blob = new Blob([[header, ...rows].join("\n")], { type: "text/csv" });
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob);
+  a.download = "SGT_Transactions.csv"; a.click();
+}
+</script>
+</body>
+</html>

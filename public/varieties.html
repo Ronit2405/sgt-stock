@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1.0"/>
+<title>SGT – Varieties</title>
+<link href="https://fonts.googleapis.com/css2?family=Rajdhani:wght@400;500;600;700&family=Share+Tech+Mono&family=Exo+2:wght@300;400;500;600;700&display=swap" rel="stylesheet"/>
+<link rel="stylesheet" href="css/style.css"/>
+</head>
+<body>
+<script src="js/app.js"></script>
+<div id="toast"></div>
+<div id="modals"></div>
+<script>
+document.body.insertAdjacentHTML("afterbegin", buildShell("varieties") + `
+  <div class="page-header">
+    <div>
+      <div class="page-title">Varieties</div>
+      <div class="page-subtitle">Manage product varieties — Paint, Oil, Thinner AP, Thinner NC, etc.</div>
+    </div>
+    <div class="page-actions">
+      <button class="btn btn-primary" onclick="openAddVarietyModal()">+ Add Variety</button>
+    </div>
+  </div>
+  <div id="varietyList"><div class="loading-wrap"><div class="spinner"></div>&nbsp;Loading…</div></div>
+</div></div>`);
+
+document.getElementById("modals").innerHTML = CONFIRM_MODAL_HTML + `
+<div class="modal-overlay" id="addVarietyModal">
+  <div class="modal" style="max-width:440px">
+    <div class="modal-head"><span class="modal-title">Add New Variety</span><button class="modal-close" onclick="closeModal('addVarietyModal')">✕</button></div>
+    <div class="modal-body">
+      <div class="form-group"><label class="form-label">Variety Name *</label><input type="text" class="form-control" id="newVarName" placeholder="e.g. Paint, Oil, Thinner AP"/></div>
+      <div class="form-group"><label class="form-label">Description (optional)</label><input type="text" class="form-control" id="newVarDesc" placeholder="Short description"/></div>
+      <div class="form-actions">
+        <button class="btn" style="background:var(--input);border-color:var(--border2);color:var(--text2)" onclick="closeModal('addVarietyModal')">Cancel</button>
+        <button class="btn btn-primary" id="saveVarBtn" onclick="saveVariety()">Add Variety</button>
+      </div>
+    </div>
+  </div>
+</div>
+<div class="modal-overlay" id="openingStockModal">
+  <div class="modal" style="max-width:440px">
+    <div class="modal-head"><span class="modal-title">Set Opening Stock</span><button class="modal-close" onclick="closeModal('openingStockModal')">✕</button></div>
+    <div class="modal-body">
+      <div class="form-group"><label class="form-label">Variety</label><select class="form-control" id="osVariety" onchange="populateOsSizes()"></select></div>
+      <div class="form-group"><label class="form-label">Size</label><select class="form-control" id="osSize"></select></div>
+      <div class="form-group"><label class="form-label">Opening Stock (Boxes)</label><input type="number" class="form-control" id="osBoxes" min="0" placeholder="0"/><div class="form-hint" id="osHint"></div></div>
+      <div class="form-group"><label class="form-label">As of Date</label><input type="date" class="form-control" id="osDate"/></div>
+      <div class="form-actions">
+        <button class="btn" style="background:var(--input);border-color:var(--border2);color:var(--text2)" onclick="closeModal('openingStockModal')">Cancel</button>
+        <button class="btn btn-teal" id="osBtn" onclick="saveOpeningStock()">Save Opening Stock</button>
+      </div>
+    </div>
+  </div>
+</div>`;
+
+(async () => {
+  const ok = await loadAllData();
+  document.getElementById("syncDot").className = "sync-dot" + (ok ? "" : " offline");
+  if (!ok) toast("Connection Error", "Cannot reach database.", "error");
+  renderVarieties(); updateTicker();
+})();
+
+function renderVarieties() {
+  const cont = document.getElementById("varietyList");
+  if (!data.varieties.length) {
+    cont.innerHTML = `<div class="empty-state"><div class="empty-icon" style="font-size:52px;opacity:.3">🎨</div><div class="empty-msg">No Varieties Added Yet</div><div class="empty-sub">Click "Add Variety" to get started</div></div>`;
+    return;
+  }
+  cont.innerHTML = `<div class="variety-grid">${data.varieties.map(v => {
+    const vSizes = data.sizes.filter(s => s.varietyId === v.id);
+    const totalLit = getVarietyLiters(v.id);
+    const sizesHtml = vSizes.length
+      ? vSizes.map(s => {
+          const st = getStock(v.id, s.id); const lit = getLiters(v.id, s.id);
+          const cls = st > 10 ? "ok" : st > 0 ? "low" : "zero";
+          return `<div class="size-row">
+            <div><div class="size-name">${s.name}</div><div class="size-pieces">${s.piecesPerBox} pcs/box &bull; ${parseFloat(s.litersPerPiece)||0} L/pc</div></div>
+            <div style="text-align:right"><div class="size-stock ${cls}">${Math.max(0,st)} boxes</div><div style="font-size:10px;color:var(--purple);font-family:var(--mono)">${lit.toFixed(1)} L</div></div>
+          </div>`;
+        }).join("")
+      : `<div style="color:var(--text2);font-size:12px;padding:10px 0;font-family:var(--mono)">No sizes yet — go to Sizes &amp; Boxes page</div>`;
+    return `<div class="variety-card">
+      <div class="variety-card-head">
+        <div>
+          <div class="variety-name">${v.name}</div>
+          ${v.desc ? `<div style="font-size:10px;color:var(--text2);margin-top:2px;font-family:var(--mono)">${v.desc}</div>` : ""}
+          <div style="font-size:11px;color:var(--purple);margin-top:5px;font-family:var(--mono)">${totalLit.toFixed(2)} L total</div>
+        </div>
+        <div class="variety-actions">
+          <button class="btn btn-teal btn-sm" onclick="openOpeningStockModal('${v.id}')">Opening Stock</button>
+          <button class="btn btn-danger btn-sm" onclick="confirmDeleteVariety('${v.id}')">Delete</button>
+        </div>
+      </div>
+      <div class="variety-card-body">${sizesHtml}</div>
+    </div>`;
+  }).join("")}</div>`;
+}
+
+function openAddVarietyModal() {
+  document.getElementById("newVarName").value = "";
+  document.getElementById("newVarDesc").value = "";
+  openModal("addVarietyModal");
+}
+
+async function saveVariety() {
+  const name = document.getElementById("newVarName").value.trim();
+  const desc = document.getElementById("newVarDesc").value.trim();
+  if (!name) { toast("Error", "Variety name is required", "error"); return; }
+  if (data.varieties.some(v => v.name.toLowerCase() === name.toLowerCase()))
+    { toast("Error", "This variety already exists", "error"); return; }
+  const btn = document.getElementById("saveVarBtn");
+  btn.disabled = true; btn.textContent = "Saving…";
+  try {
+    const result = await apiAddVariety(name, desc);
+    data.varieties.push({ id: result.id, name, desc });
+    closeModal("addVarietyModal"); renderVarieties(); updateTicker();
+    toast("Variety Added", `"${name}" saved to database`);
+  } catch (e) { toast("Error", "Could not save. Check connection.", "error"); }
+  btn.disabled = false; btn.textContent = "Add Variety";
+}
+
+function confirmDeleteVariety(id) {
+  const v = getVariety(id);
+  showConfirm(`Delete variety "${v.name}"?`,
+    `All sizes linked to "${v.name}" will also be deleted (cascade). Transactions will remain.`,
+    () => doDeleteVariety(id, v.name));
+}
+
+async function doDeleteVariety(id, name) {
+  try {
+    await apiDeleteVariety(id);
+    data.varieties = data.varieties.filter(x => x.id !== id);
+    data.sizes     = data.sizes.filter(s => s.varietyId !== id);
+    renderVarieties(); updateTicker();
+    toast("Deleted", `"${name}" removed from database`);
+  } catch (e) { toast("Error", "Could not delete. Check connection.", "error"); }
+}
+
+function openOpeningStockModal(varietyId) {
+  const sel = document.getElementById("osVariety");
+  sel.innerHTML = data.varieties.map(v => `<option value="${v.id}">${v.name}</option>`).join("");
+  sel.value = varietyId; populateOsSizes();
+  document.getElementById("osDate").value  = new Date().toISOString().split("T")[0];
+  document.getElementById("osBoxes").value = "";
+  openModal("openingStockModal");
+}
+
+function populateOsSizes() {
+  const vId = document.getElementById("osVariety").value;
+  const sizes = data.sizes.filter(s => s.varietyId === vId);
+  const sel = document.getElementById("osSize");
+  sel.innerHTML = sizes.length
+    ? sizes.map(s => `<option value="${s.id}">${s.name} (${s.piecesPerBox} pcs/box)</option>`).join("")
+    : `<option value="">— No sizes for this variety —</option>`;
+  updateOsHint(); sel.onchange = updateOsHint;
+}
+
+function updateOsHint() {
+  const s = getSize(document.getElementById("osSize").value);
+  document.getElementById("osHint").textContent = s.piecesPerBox
+    ? `${s.piecesPerBox} pcs/box · ${parseFloat(s.litersPerPiece)||0} L/piece` : "";
+}
+
+async function saveOpeningStock() {
+  const varietyId = document.getElementById("osVariety").value;
+  const sizeId    = document.getElementById("osSize").value;
+  const boxes     = parseInt(document.getElementById("osBoxes").value) || 0;
+  const date      = document.getElementById("osDate").value;
+  if (!sizeId) { toast("Error", "Please select a size", "error"); return; }
+  if (boxes < 0) { toast("Error", "Stock cannot be negative", "error"); return; }
+  const btn = document.getElementById("osBtn");
+  btn.disabled = true; btn.textContent = "Saving…";
+  try {
+    const result = await apiSetOpeningStock(varietyId, sizeId, boxes, date);
+    const existing = data.openingStock.find(o => o.varietyId === varietyId && o.sizeId === sizeId);
+    if (existing) { existing.boxes = boxes; existing.date = date; }
+    else data.openingStock.push({ id: result.id, varietyId, sizeId, boxes, date });
+    closeModal("openingStockModal"); renderVarieties(); updateTicker();
+    toast("Opening Stock Saved", `${boxes} boxes set as opening stock`);
+  } catch (e) { toast("Error", "Could not save.", "error"); }
+  btn.disabled = false; btn.textContent = "Save Opening Stock";
+}
+</script>
+</body>
+</html>

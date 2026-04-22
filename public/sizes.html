@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1.0"/>
+<title>SGT – Sizes & Boxes</title>
+<link href="https://fonts.googleapis.com/css2?family=Rajdhani:wght@400;500;600;700&family=Share+Tech+Mono&family=Exo+2:wght@300;400;500;600;700&display=swap" rel="stylesheet"/>
+<link rel="stylesheet" href="css/style.css"/>
+</head>
+<body>
+<script src="js/app.js"></script>
+<div id="toast"></div>
+<div id="modals"></div>
+<script>
+document.body.insertAdjacentHTML("afterbegin", buildShell("sizes") + `
+  <div class="page-header">
+    <div>
+      <div class="page-title">Sizes &amp; Boxes</div>
+      <div class="page-subtitle">Configure sizes, pieces per box, and liters per piece</div>
+    </div>
+    <div class="page-actions"><button class="btn btn-primary" onclick="openSizeModal()">+ Add Size</button></div>
+  </div>
+  <div class="table-wrap">
+    <div class="table-header">
+      <span class="table-title">SIZE MASTER LIST</span>
+      <span style="font-size:10px;color:var(--text2);font-family:var(--mono)">Liters/Piece: 500ml=0.5 · 1L=1 · 4L=4 · 20L=20</span>
+    </div>
+    <div style="overflow-x:auto">
+      <table>
+        <thead><tr><th>#</th><th>VARIETY</th><th>SIZE NAME</th><th>PCS/BOX</th><th>LITERS/PC</th><th>CURRENT (BOXES)</th><th>CURRENT (LITERS)</th><th>ACTIONS</th></tr></thead>
+        <tbody id="sizeBody"><tr><td colspan="8" class="no-data"><div class="spinner" style="margin:0 auto 6px"></div>Loading…</td></tr></tbody>
+      </table>
+    </div>
+  </div>
+</div></div>`);
+
+document.getElementById("modals").innerHTML = CONFIRM_MODAL_HTML + `
+<div class="modal-overlay" id="sizeModal">
+  <div class="modal" style="max-width:480px">
+    <div class="modal-head"><span class="modal-title" id="sizeModalTitle">Add New Size</span><button class="modal-close" onclick="closeModal('sizeModal')">✕</button></div>
+    <div class="modal-body">
+      <div class="form-group"><label class="form-label">Variety *</label><select class="form-control" id="sizeVariety"></select></div>
+      <div class="form-row">
+        <div class="form-group"><label class="form-label">Size Name *</label><input type="text" class="form-control" id="sizeName" placeholder="e.g. 500ml, 1L, 4L"/></div>
+        <div class="form-group"><label class="form-label">Pieces Per Box *</label><input type="number" class="form-control" id="sizePieces" min="1" placeholder="e.g. 12"/></div>
+      </div>
+      <div class="form-group">
+        <label class="form-label">Liters Per Piece *</label>
+        <input type="number" class="form-control" id="sizeLiters" min="0" step="0.001" placeholder="e.g. 0.5 for 500ml, 1 for 1L, 4 for 4L"/>
+        <div class="form-hint">Volume of one unit in liters. 500ml = 0.5 · 1L = 1 · 4L = 4 · 20L = 20</div>
+      </div>
+      <div class="form-actions">
+        <button class="btn" style="background:var(--input);border-color:var(--border2);color:var(--text2)" onclick="closeModal('sizeModal')">Cancel</button>
+        <button class="btn btn-primary" id="saveSizeBtn" onclick="saveSize()">Add Size</button>
+      </div>
+    </div>
+  </div>
+</div>`;
+
+let editingId = null;
+
+(async () => {
+  const ok = await loadAllData();
+  document.getElementById("syncDot").className = "sync-dot" + (ok ? "" : " offline");
+  if (!ok) toast("Connection Error", "Cannot reach database.", "error");
+  renderSizes(); updateTicker();
+})();
+
+function renderSizes() {
+  const body = document.getElementById("sizeBody");
+  if (!data.sizes.length) {
+    body.innerHTML = `<tr><td colspan="8" class="no-data">No sizes configured yet. Click "Add Size" above.</td></tr>`;
+    return;
+  }
+  body.innerHTML = data.sizes.map((s, i) => {
+    const v = getVariety(s.varietyId); const st = Math.max(0, getStock(s.varietyId, s.id));
+    const lit = getLiters(s.varietyId, s.id); const cls = st > 10 ? "green" : st > 0 ? "amber" : "red";
+    return `<tr>
+      <td style="color:var(--text2);font-family:var(--mono)">${i + 1}</td>
+      <td><span class="badge badge-variety">${v.name}</span></td>
+      <td style="font-weight:600;color:var(--white)">${s.name}</td>
+      <td style="font-family:var(--mono);color:var(--accent2)">${s.piecesPerBox}</td>
+      <td style="font-family:var(--mono);color:var(--teal)">${parseFloat(s.litersPerPiece)||0} L</td>
+      <td class="mini-val ${cls}" style="font-family:var(--mono);font-weight:700">${st}</td>
+      <td style="font-family:var(--mono);color:var(--purple);font-weight:700">${lit.toFixed(2)} L</td>
+      <td><div style="display:flex;gap:5px">
+        <button class="btn btn-warning btn-sm" onclick="openSizeModal('${s.id}')">Edit</button>
+        <button class="btn btn-danger btn-sm" onclick="confirmDeleteSize('${s.id}')">Delete</button>
+      </div></td>
+    </tr>`;
+  }).join("");
+}
+
+function openSizeModal(editId) {
+  editingId = editId || null;
+  document.getElementById("sizeVariety").innerHTML =
+    data.varieties.map(v => `<option value="${v.id}">${v.name}</option>`).join("");
+  if (editingId) {
+    const s = getSize(editingId);
+    document.getElementById("sizeModalTitle").textContent = "Edit Size";
+    document.getElementById("saveSizeBtn").textContent    = "Save Changes";
+    document.getElementById("sizeVariety").value = s.varietyId;
+    document.getElementById("sizeName").value    = s.name;
+    document.getElementById("sizePieces").value  = s.piecesPerBox;
+    document.getElementById("sizeLiters").value  = s.litersPerPiece || 0;
+  } else {
+    document.getElementById("sizeModalTitle").textContent = "Add New Size";
+    document.getElementById("saveSizeBtn").textContent    = "Add Size";
+    document.getElementById("sizeName").value   = "";
+    document.getElementById("sizePieces").value = "";
+    document.getElementById("sizeLiters").value = "";
+  }
+  openModal("sizeModal");
+}
+
+async function saveSize() {
+  const varietyId      = document.getElementById("sizeVariety").value;
+  const name           = document.getElementById("sizeName").value.trim();
+  const piecesPerBox   = parseInt(document.getElementById("sizePieces").value) || 0;
+  const litersPerPiece = parseFloat(document.getElementById("sizeLiters").value) || 0;
+  if (!varietyId)      { toast("Error", "Please select a variety", "error"); return; }
+  if (!name)           { toast("Error", "Size name is required", "error"); return; }
+  if (piecesPerBox<=0) { toast("Error", "Pieces per box must be > 0", "error"); return; }
+  if (litersPerPiece<0){ toast("Error", "Liters per piece cannot be negative", "error"); return; }
+  if (data.sizes.some(s => s.varietyId===varietyId && s.name.toLowerCase()===name.toLowerCase() && s.id!==editingId))
+    { toast("Error", "This size already exists for this variety", "error"); return; }
+
+  const btn = document.getElementById("saveSizeBtn");
+  btn.disabled = true; btn.textContent = "Saving…";
+  try {
+    if (editingId) {
+      await apiUpdateSize(editingId, varietyId, name, piecesPerBox, litersPerPiece);
+      const idx = data.sizes.findIndex(s => s.id === editingId);
+      if (idx >= 0) data.sizes[idx] = { id: editingId, varietyId, name, piecesPerBox, litersPerPiece };
+      toast("Updated", `Size "${name}" updated`);
+    } else {
+      const result = await apiAddSize(varietyId, name, piecesPerBox, litersPerPiece);
+      data.sizes.push({ id: result.id, varietyId, name, piecesPerBox, litersPerPiece });
+      toast("Added", `Size "${name}" added — ${piecesPerBox} pcs/box, ${litersPerPiece}L/pc`);
+    }
+    closeModal("sizeModal"); renderSizes(); updateTicker();
+  } catch (e) { toast("Error", "Could not save. Check connection.", "error"); }
+  btn.disabled = false; btn.textContent = editingId ? "Save Changes" : "Add Size";
+}
+
+function confirmDeleteSize(id) {
+  const s = getSize(id); const v = getVariety(s.varietyId);
+  showConfirm(`Delete "${v.name} — ${s.name}"?`,
+    `The size config will be removed. Transactions remain but may show "Unknown" size.`,
+    () => doDeleteSize(id, s.name));
+}
+
+async function doDeleteSize(id, name) {
+  try {
+    await apiDeleteSize(id);
+    data.sizes = data.sizes.filter(x => x.id !== id);
+    renderSizes(); updateTicker();
+    toast("Deleted", `"${name}" removed from database`);
+  } catch (e) { toast("Error", "Could not delete.", "error"); }
+}
+</script>
+</body>
+</html>

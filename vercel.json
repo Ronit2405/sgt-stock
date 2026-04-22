@@ -1,0 +1,24 @@
+{
+  "version": 2,
+  "functions": {
+  "api/data.js": {
+    "memory": 256,
+    "maxDuration": 10
+  }
+},
+  "rewrites": [
+    { "source": "/api/data", "destination": "/api/data" },
+    { "source": "/",         "destination": "/public/dashboard.html" },
+    { "source": "/:path*",   "destination": "/public/:path*" }
+  ],
+  "headers": [
+    {
+      "source": "/api/(.*)",
+      "headers": [
+        { "key": "Access-Control-Allow-Origin",  "value": "*" },
+        { "key": "Access-Control-Allow-Methods", "value": "GET, POST, OPTIONS" },
+        { "key": "Access-Control-Allow-Headers", "value": "Content-Type" }
+      ]
+    }
+  ]
+}
